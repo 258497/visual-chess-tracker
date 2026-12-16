@@ -17,6 +17,7 @@ class MoveAnalizer:
         self._board = chess.Board()
         self._moves: list[str] = []
         self._previous_occupancy = None
+        self._board_before_last_move: chess.Board | None = None
 
         if initial_occupancy is not None:
             self._validate_occupancy(initial_occupancy)
@@ -26,29 +27,35 @@ class MoveAnalizer:
     def _validate_occupancy(cls, occupancy):
         expected_shape = (cls.BOARD_GRID_SIZE, cls.BOARD_GRID_SIZE)
         if not isinstance(occupancy, np.ndarray) or occupancy.shape != expected_shape:
-            raise ValueError(f"Oczekiwano tablicy occupancy o wymiarach {expected_shape}.")
+            raise ValueError()
 
     @classmethod
-    def _cell_to_square(cls, row, col):
-        return chess.square(col, cls.TOP_RANK_INDEX - row)
+    def _board_occupancy(cls, board):
+        occupancy = np.zeros(
+            (cls.BOARD_GRID_SIZE, cls.BOARD_GRID_SIZE),
+            dtype=bool,
+        )
+        for square in board.piece_map():
+            row = cls.TOP_RANK_INDEX - chess.square_rank(square)
+            col = chess.square_file(square)
+            occupancy[row, col] = True
+        return occupancy
 
-    def _find_legal_move(self, disappeared, appeared):
-        for from_sq in disappeared:
-            for to_sq in appeared:
-                move = chess.Move(from_sq, to_sq)
-                if move in self._board.legal_moves:
-                    return move
-
-                for promo in self.PROMOTION_PIECES:
-                    promo_move = chess.Move(from_sq, to_sq, promotion=promo)
-                    if promo_move in self._board.legal_moves:
-                        return promo_move
-
-
-        for from_sq in disappeared:
-            for legal_move in self._board.legal_moves:
-                if legal_move.from_square == from_sq and legal_move.to_square in appeared:
-                    return legal_move
+    @classmethod
+    def _find_legal_move(cls, board, occupancy):
+        legal_moves = list(board.legal_moves)
+        legal_moves.sort(
+            key=lambda move: (
+                cls.PROMOTION_PIECES.index(move.promotion)
+                if move.promotion in cls.PROMOTION_PIECES
+                else -1
+            )
+        )
+        for move in legal_moves:
+            candidate_board = board.copy(stack=False)
+            candidate_board.push(move)
+            if np.array_equal(cls._board_occupancy(candidate_board), occupancy):
+                return move
 
         return None
 
@@ -63,24 +70,25 @@ class MoveAnalizer:
         if np.array_equal(current, self._previous_occupancy):
             return False
 
-        disappeared = []
-        appeared = []
+        move = self._find_legal_move(self._board, current)
+        if move is not None:
+            self._board_before_last_move = self._board.copy()
+            self._board.push(move)
+            self._moves.append(move.uci())
+            self._previous_occupancy = current.copy()
+            return True
 
-        for row in range(self.BOARD_GRID_SIZE):
-            for col in range(self.BOARD_GRID_SIZE):
-                was_occupied = bool(self._previous_occupancy[row, col])
-                is_occupied = bool(current[row, col])
-                if was_occupied and not is_occupied:
-                    disappeared.append(self._cell_to_square(row, col))
-                elif not was_occupied and is_occupied:
-                    appeared.append(self._cell_to_square(row, col))
+        if self._board_before_last_move is None:
+            return False
 
-        move = self._find_legal_move(disappeared, appeared)
+        move = self._find_legal_move(self._board_before_last_move, current)
         if move is None:
             return False
 
+        board_before_last_move = self._board_before_last_move
+        self._board = board_before_last_move.copy()
         self._board.push(move)
-        self._moves.append(move.uci())
+        self._moves[-1] = move.uci()
         self._previous_occupancy = current.copy()
         return True
 
