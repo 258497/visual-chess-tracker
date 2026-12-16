@@ -250,3 +250,10 @@ if __name__ == "__main__":
     board_image = cv2.imread(image_path)
     recogniser = BoardRecogniser(board_image)
     recogniser.recognise_board(board_image)
+
+    while True:
+        key = cv2.waitKey(50) & BoardRecogniser.BYTE_MASK
+        if key != BoardRecogniser.BYTE_MASK:
+            break
+
+    cv2.destroyAllWindows()

@@ -110,7 +110,7 @@ class GameAnalizer:
         show_preview: bool = False,
         log_changes_only: bool = True,
         show_only_on_change: bool = True,
-        wait_on_valid_move: bool = True,
+        wait_on_valid_move: bool = False,
     ):
         self.open()
 
@@ -138,13 +138,13 @@ class GameAnalizer:
                     if frame_to_show is not None:
                         cv2.imshow(self.PREVIEW_WINDOW_NAME, frame_to_show)
 
-                    if wait_on_valid_move and valid_move and frame_to_show is not None:
-                        key = cv2.waitKey(0) & self.BYTE_MASK
-                    else:
-                        key = cv2.waitKey(1) & self.BYTE_MASK
+                if wait_on_valid_move and valid_move:
+                    key = cv2.waitKey(0) & self.BYTE_MASK
+                else:
+                    key = cv2.waitKey(1) & self.BYTE_MASK
 
-                    if key == ord(self.QUIT_KEY):
-                        break
+                if key == ord(self.QUIT_KEY):
+                    break
 
                 frame_index += 1
         finally:
