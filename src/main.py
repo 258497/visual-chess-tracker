@@ -1,7 +1,7 @@
 from gameAnalizer.GameAnalizer import GameAnalizer
 
 USE_CAMERA = False
-VIDEO_FILENAME = "exampleGame.mp4"
+VIDEO_FILENAME = "testVideo1.mp4"
 FRAME_STEP = 10
 
 '''
