@@ -21,9 +21,23 @@ class BoardRecogniser:
 
     SHOW_BOARD_VIEW = True
     BOARD_WINDOW_NAME = "BoardRecogniser View"
+    CORNER_SELECTION_WINDOW_NAME = "Select 4 Board Corners"
+    CORNER_LABELS = (
+        "lewy-gora",
+        "prawy-gora",
+        "prawy-dol",
+        "lewy-dol",
+    )
+    CORNER_POINT_COLOR_BGR = (0, 0, 255)
+    CORNER_TEXT_COLOR_BGR = (0, 255, 255)
     GRID_LINE_COLOR_RGB = (0, 255, 0)
     GRID_LINE_THICKNESS = 1
-    
+    BYTE_MASK = 0xFF
+    QUIT_KEY = "q"
+
+    CORNER_WINDOW_WIDTH = 960
+    CORNER_WINDOW_HEIGHT = 960
+
     def __init__(self, image):
         self._validate_image(image)
         self.corners = self.find_corners(image)
@@ -59,21 +73,72 @@ class BoardRecogniser:
 
     def find_corners(self, image):
         self._validate_image(image)
-        # TODO: corner finding logic
-        # Kolejność: [lewy-góra, prawy-góra, prawy-dół, lewy-dół]
-        corners = np.array(
-            [
-                [190.0, 195.0],
-                [890.0, 195.0],
-                [895.0, 885.0],
-                [180.0, 885.0],
-            ],
-            dtype=np.float32,
+        # TODO: Implement automatic corner detection instead of manual clicking.
+        # Kolejnosc klikniec: [lewy-gora, prawy-gora, prawy-dol, lewy-dol]
+
+        clicked_points: list[tuple[float, float]] = []
+        base_image = (
+            image.copy()
+            if image.ndim == 3 and image.shape[2] == 3
+            else cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
         )
+        img_h, img_w = base_image.shape[:2]
 
-        return corners
+        ui_scale = max(min(img_w, img_h) / 800.0, 0.75)
+        font_scale = max(0.55, 0.7 * ui_scale)
+        thickness = max(2, int(round(2 * ui_scale)))
+        point_radius = max(5, int(round(6 * ui_scale)))
 
-    def warp_board(self, image, size = BOARD_SIZE):
+        def on_mouse_click(event, x, y, flags, param):
+            del flags, param
+            if event == cv2.EVENT_LBUTTONDOWN and len(clicked_points) < len(self.CORNER_LABELS):
+                clamped_x = float(np.clip(x, 0, img_w - 1))
+                clamped_y = float(np.clip(y, 0, img_h - 1))
+                clicked_points.append((clamped_x, clamped_y))
+
+        window_name = self.CORNER_SELECTION_WINDOW_NAME
+        cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(window_name, self.CORNER_WINDOW_WIDTH, self.CORNER_WINDOW_HEIGHT)
+        cv2.setMouseCallback(window_name, on_mouse_click)
+
+        try:
+            while len(clicked_points) < len(self.CORNER_LABELS):
+                canvas = base_image.copy()
+                next_idx = len(clicked_points)
+                prompt = f"Kliknij rog {next_idx + 1}/4: {self.CORNER_LABELS[next_idx]} (q - anuluj)"
+                cv2.putText(
+                    canvas,
+                    prompt,
+                    (int(15 * ui_scale), int(35 * ui_scale)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    font_scale,
+                    self.CORNER_TEXT_COLOR_BGR,
+                    thickness,
+                )
+
+                for idx, (px, py) in enumerate(clicked_points):
+                    pt = (int(round(px)), int(round(py)))
+                    cv2.circle(canvas, pt, point_radius, self.CORNER_POINT_COLOR_BGR, -1)
+                    cv2.putText(
+                        canvas,
+                        f"{idx + 1}:{self.CORNER_LABELS[idx]}",
+                        (pt[0] + int(8 * ui_scale), pt[1] - int(8 * ui_scale)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        max(0.45, 0.5 * ui_scale),
+                        self.CORNER_TEXT_COLOR_BGR,
+                        max(1, thickness - 1),
+                    )
+
+                cv2.imshow(window_name, canvas)
+                key = cv2.waitKey(20) & self.BYTE_MASK
+                if key == ord(self.QUIT_KEY):
+                    raise RuntimeError("Przerwano wybieranie rogow planszy.")
+        finally:
+            cv2.destroyWindow(window_name)
+
+        return np.array(clicked_points, dtype=np.float32)
+
+    def warp_board(self, image, size=BOARD_SIZE):
         self._validate_image(image)
 
         src = np.asarray(self.corners, dtype=np.float32)

@@ -1,3 +1,5 @@
+from pathlib import Path
+import chess
 import cv2
 import numpy as np
 
@@ -10,6 +12,7 @@ class GameAnalizer:
     DEFAULT_FRAME_STEP = 10
     QUIT_KEY = "q"
     PREVIEW_WINDOW_NAME = "GameAnalizer"
+    DEFAULT_OUTPUT_FILE = "output.txt"
     BYTE_MASK = 0xFF
     MIN_FRAME_STEP = 1
     MIN_DIMENSION = 1
@@ -21,37 +24,61 @@ class GameAnalizer:
         camera_index=DEFAULT_CAMERA_INDEX,
         frame_step=DEFAULT_FRAME_STEP,
         move_analizer: MoveAnalizer | None = None,
+        output_file: str | Path = DEFAULT_OUTPUT_FILE,
     ):
         if frame_step < self.MIN_FRAME_STEP:
             raise ValueError()
 
         self.source = str(video_path) if video_path is not None else camera_index
         self.frame_step = frame_step
+        self.output_path = Path(output_file)
         self._capture = None
         self._move_analizer = move_analizer if move_analizer is not None else MoveAnalizer()
 
         initial_frame = self._load_initial_frame()
         self._recogniser = BoardRecogniser(initial_frame)
 
-        # ======================================================================
-        # TODO: Remove after implementing corner detection in BoardRecogniser
+    @staticmethod
+    def _format_moves(moves: list[str]) -> str:
+        if not moves:
+            return ""
 
-        def frame_corners(frame):
-            height, width = frame.shape[:2]
-            diff = 5
-            return np.array(
-                [
-                    [0, 0],
-                    [width - diff, 0],
-                    [width - diff, height - diff],
-                    [0, height - diff],
-                ],
-                dtype=np.float32,
-            )
+        lines = [
+            " | ".join(moves[i : i + 2])
+            for i in range(0, len(moves), 2)
+        ]
+        return "\n".join(lines)
 
-        self._recogniser.corners = frame_corners(initial_frame)
+    @staticmethod
+    def _game_result_header(board: chess.Board) -> str:
+        if board.is_checkmate():
+            winner = "Black wins" if board.turn == chess.WHITE else "White wins"
+            return f"Result: {winner} (checkmate)"
 
-        # ======================================================================
+        if board.is_game_over():
+            if board.is_stalemate():
+                reason = "stalemate"
+            elif board.is_insufficient_material():
+                reason = "insufficient material"
+            elif board.can_claim_threefold_repetition() or board.is_repetition():
+                reason = "repetition"
+            elif board.is_fifty_moves():
+                reason = "fifty-move rule"
+            else:
+                reason = "draw"
+            return f"Result: Draw ({reason})"
+
+        return "Result: Unfinished game (video ended without final result)"
+
+    def _build_game_summary(self, moves: list[str], board: chess.Board) -> str:
+        header = self._game_result_header(board)
+        formatted_moves = self._format_moves(moves)
+        if formatted_moves:
+            return f"{header}\n{formatted_moves}"
+        return header
+
+    def _save_summary_to_file(self, summary: str) -> None:
+        self.output_path.write_text(f"{summary}\n", encoding="utf-8")
 
     def _load_initial_frame(self):
         capture = cv2.VideoCapture(self.source)
@@ -80,7 +107,7 @@ class GameAnalizer:
 
     def run(
         self,
-        show_preview: bool = True,
+        show_preview: bool = False,
         log_changes_only: bool = True,
         show_only_on_change: bool = True,
         wait_on_valid_move: bool = True,
@@ -88,7 +115,6 @@ class GameAnalizer:
         self.open()
 
         results = []
-        last_occupancy: np.ndarray | None = None
         last_shown_frame: np.ndarray | None = None
         frame_index = 0
 
@@ -103,21 +129,6 @@ class GameAnalizer:
                     occupancy = self._recogniser.recognise_board(frame)
                     valid_move = self._move_analizer.next_move(occupancy)
                     results.append((frame_index, occupancy, valid_move))
-
-                    occupancy_changed = (
-                        last_occupancy is None
-                        or not np.array_equal(occupancy, last_occupancy)
-                    )
-                    if not log_changes_only or occupancy_changed or valid_move:
-                        print(f"\n--- Klatka {frame_index} ---")
-                        print(f"Poprawny ruch: {valid_move}")
-                        if valid_move:
-                            moves = self._move_analizer.moves()
-                            print(f"Ostatni ruch: {moves[-1]} | Ruchy: {moves}")
-                            print(f"FEN: {self._move_analizer.fen()}")
-                        print(occupancy)
-
-                    last_occupancy = occupancy.copy()
 
                     if valid_move:
                         last_shown_frame = frame.copy()
@@ -139,6 +150,11 @@ class GameAnalizer:
         finally:
             self.close()
 
+        final_moves = self._move_analizer.moves()
+        final_board = chess.Board(self._move_analizer.fen())
+        summary = self._build_game_summary(final_moves, final_board)
+        self._save_summary_to_file(summary)
+
         print(f"\nPrzeanalizowano klatek: {len(results)}")
-        print(f"Zapisane ruchy: {self._move_analizer.moves()}")
+        print(summary)
         return results
